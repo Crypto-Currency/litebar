@@ -605,19 +605,36 @@ inline void SetThreadPriority(int nPriority)
     SetThreadPriority(GetCurrentThread(), nPriority);
 }
 #else
+struct ThreadTrampolineData {
+    void (*pfn)(void*);
+    void* parg;
+};
+
+static void* ThreadTrampoline(void* arg)
+{
+    ThreadTrampolineData* data = static_cast<ThreadTrampolineData*>(arg);
+    void (*pfn)(void*) = data->pfn;
+    void* parg = data->parg;
+    delete data;
+    pfn(parg);
+    return NULL;
+}
+
 inline pthread_t CreateThread(void(*pfn)(void*), void* parg, bool fWantHandle=false)
 {
     pthread_t hthread = 0;
-    int ret = pthread_create(&hthread, NULL, (void*(*)(void*))pfn, parg);
+    ThreadTrampolineData* data = new ThreadTrampolineData{pfn, parg};
+    int ret = pthread_create(&hthread, NULL, ThreadTrampoline, data);
     if (ret != 0)
     {
+        delete data;
         printf("Error: pthread_create() returned %d\n", ret);
         return (pthread_t)0;
     }
     if (!fWantHandle)
     {
         pthread_detach(hthread);
-        return (pthread_t)-1;
+        return (pthread_t)0;
     }
     return hthread;
 }

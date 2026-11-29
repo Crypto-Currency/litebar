@@ -1,5 +1,4 @@
 // Copyright (c) 2009-2012 The Bitcoin developers
-// Copyright (c) 2011-2012 Litecoin Developers
 // Distributed under the MIT/X11 software license, see the accompanying
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
 
@@ -7,6 +6,13 @@
 
 #include <openssl/ecdsa.h>
 #include <openssl/obj_mac.h>
+
+#if OPENSSL_VERSION_NUMBER >= 0x10100000L
+typedef struct ECDSA_SIG_st {
+    BIGNUM *r;
+    BIGNUM *s;
+} ECDSA_SIG;
+#endif
 
 #include "key.h"
 
@@ -49,7 +55,7 @@ err:
 
 // Perform ECDSA key recovery (see SEC1 4.1.6) for curves over (mod p)-fields
 // recid selects which key is recovered
-// if check is nonzero, additional checks are performed
+// if check is non-zero, additional checks are performed
 int ECDSA_SIG_recover_key_GFp(EC_KEY *eckey, ECDSA_SIG *ecsig, const unsigned char *msg, int msglen, int recid, int check)
 {
     if (!eckey) return 0;
@@ -61,7 +67,7 @@ int ECDSA_SIG_recover_key_GFp(EC_KEY *eckey, ECDSA_SIG *ecsig, const unsigned ch
 
     int ret = 0;
     BN_CTX *ctx = NULL;
-    
+
 #if OPENSSL_VERSION_NUMBER >= 0x10100000
     const BIGNUM *pr = NULL;
     const BIGNUM *ps = NULL;
@@ -89,12 +95,14 @@ int ECDSA_SIG_recover_key_GFp(EC_KEY *eckey, ECDSA_SIG *ecsig, const unsigned ch
     x = BN_CTX_get(ctx);
     if (!BN_copy(x, order)) { ret=-1; goto err; }
     if (!BN_mul_word(x, i)) { ret=-1; goto err; }
+
 #if OPENSSL_VERSION_NUMBER < 0x10100000
     if (!BN_add(x, x, ecsig->r)) { ret=-1; goto err; }
 #else
     ECDSA_SIG_get0(ecsig, &pr, &ps);
     if (!BN_add(x, x, pr)) { ret=-1; goto err; }
 #endif
+
     field = BN_CTX_get(ctx);
     if (!EC_GROUP_get_curve_GFp(group, field, NULL, NULL, ctx)) { ret=-2; goto err; }
     if (BN_cmp(x, field) >= 0) { ret=0; goto err; }
@@ -112,20 +120,25 @@ int ECDSA_SIG_recover_key_GFp(EC_KEY *eckey, ECDSA_SIG *ecsig, const unsigned ch
     if (!BN_bin2bn(msg, msglen, e)) { ret=-1; goto err; }
     if (8*msglen > n) BN_rshift(e, e, 8-(n & 7));
     zero = BN_CTX_get(ctx);
-    if (!BN_zero(zero)) { ret=-1; goto err; }
+//    if (!BN_zero(zero)) { ret=-1; goto err; }
     if (!BN_mod_sub(e, zero, e, order, ctx)) { ret=-1; goto err; }
     rr = BN_CTX_get(ctx);
+
+
 #if (OPENSSL_VERSION_NUMBER < 0x10100000L)
-    if (!BN_mod_inverse(rr, ecsig->r, order, ctx)) { ret=-1; goto err; }
+    if (!BN_mod_inverse(rr, getR(ecsig), order, ctx)) { ret=-1; goto err; }
 #else
     if (!BN_mod_inverse(rr, sig_r, order, ctx)) { ret=-1; goto err; }
 #endif
+
     sor = BN_CTX_get(ctx);
+
 #if (OPENSSL_VERSION_NUMBER < 0x10100000L)
     if (!BN_mod_mul(sor, ecsig->s, rr, order, ctx)) { ret = -1; goto err; }
 #else
     if (!BN_mod_mul(sor, sig_s, rr, order, ctx)) { ret = -1; goto err; }
 #endif
+
     eor = BN_CTX_get(ctx);
     if (!BN_mod_mul(eor, e, rr, order, ctx)) { ret=-1; goto err; }
     if (!EC_POINT_mul(group, Q, eor, R, sor, ctx)) { ret=-2; goto err; }
@@ -210,10 +223,24 @@ void CKey::MakeNewKey(bool fCompressed)
 bool CKey::SetPrivKey(const CPrivKey& vchPrivKey)
 {
     const unsigned char* pbegin = &vchPrivKey[0];
-    if (!d2i_ECPrivateKey(&pkey, &pbegin, vchPrivKey.size()))
-        return false;
-    fSet = true;
-    return true;
+    if (d2i_ECPrivateKey(&pkey, &pbegin, vchPrivKey.size()))
+    {
+        // In testing, d2i_ECPrivateKey can return true
+        // but fill in pkey with a key that fails
+        // EC_KEY_check_key, so:
+        if (EC_KEY_check_key(pkey))
+        {
+            fSet = true;
+            return true;
+        }
+    }
+    // If vchPrivKey data is bad d2i_ECPrivateKey() can
+    // leave pkey in a state where calling EC_KEY_free()
+    // crashes. To avoid that, set pkey to NULL and
+    // leak the memory (a leak is better than a crash)
+    pkey = NULL;
+    Reset();
+    return false;
 }
 
 bool CKey::SetSecret(const CSecret& vchSecret, bool fCompressed)
@@ -269,12 +296,16 @@ CPrivKey CKey::GetPrivKey() const
 bool CKey::SetPubKey(const CPubKey& vchPubKey)
 {
     const unsigned char* pbegin = &vchPubKey.vchPubKey[0];
-    if (!o2i_ECPublicKey(&pkey, &pbegin, vchPubKey.vchPubKey.size()))
-        return false;
-    fSet = true;
-    if (vchPubKey.vchPubKey.size() == 33)
-        SetCompressedPubKey();
-    return true;
+    if (o2i_ECPublicKey(&pkey, &pbegin, vchPubKey.vchPubKey.size()))
+    {
+        fSet = true;
+        if (vchPubKey.vchPubKey.size() == 33)
+            SetCompressedPubKey();
+        return true;
+    }
+    pkey = NULL;
+    Reset();
+    return false;
 }
 
 CPubKey CKey::GetPubKey() const
@@ -314,9 +345,10 @@ bool CKey::SignCompact(uint256 hash, std::vector<unsigned char>& vchSig)
         return false;
     vchSig.clear();
     vchSig.resize(65,0);
+
 #if (OPENSSL_VERSION_NUMBER < 0x10100000L)
-    int nBitsR = BN_num_bits(sig->r);
-    int nBitsS = BN_num_bits(sig->s);
+    int nBitsR = BN_num_bits(getR(sig));
+    int nBitsS = BN_num_bits(getS(sig));
 #else
     const BIGNUM *sig_r, *sig_s;
     ECDSA_SIG_get0(sig, &sig_r, &sig_s);
@@ -324,6 +356,7 @@ bool CKey::SignCompact(uint256 hash, std::vector<unsigned char>& vchSig)
     int nBitsR = BN_num_bits(sig_r);
     int nBitsS = BN_num_bits(sig_s);
 #endif
+
     if (nBitsR <= 256 && nBitsS <= 256)
     {
         int nRecId = -1;
@@ -345,13 +378,15 @@ bool CKey::SignCompact(uint256 hash, std::vector<unsigned char>& vchSig)
             throw key_error("CKey::SignCompact() : unable to construct recoverable key");
 
         vchSig[0] = nRecId+27+(fCompressedPubKey ? 4 : 0);
+
 #if (OPENSSL_VERSION_NUMBER < 0x10100000L)
-        BN_bn2bin(sig->r,&vchSig[33-(nBitsR+7)/8]);
-        BN_bn2bin(sig->s,&vchSig[65-(nBitsS+7)/8]);
+        BN_bn2bin(getR(sig),&vchSig[33-(nBitsR+7)/8]);
+        BN_bn2bin(getS(sig),&vchSig[65-(nBitsS+7)/8]);
 #else
         BN_bn2bin(sig_r,&vchSig[33-(nBitsR+7)/8]);
         BN_bn2bin(sig_s,&vchSig[65-(nBitsS+7)/8]);
 #endif
+
         fOk = true;
     }
     ECDSA_SIG_free(sig);
@@ -370,7 +405,6 @@ bool CKey::SetCompactSignature(uint256 hash, const std::vector<unsigned char>& v
     if (nV<27 || nV>=35)
         return false;
     ECDSA_SIG *sig = ECDSA_SIG_new();
-    if (!sig) return false;
 
 #if (OPENSSL_VERSION_NUMBER < 0x10100000L)
     BN_bin2bn(&vchSig[1],32,sig->r);
@@ -383,6 +417,7 @@ bool CKey::SetCompactSignature(uint256 hash, const std::vector<unsigned char>& v
     /* Copy and transfer ownership */
     ECDSA_SIG_set0(sig, sig_r, sig_s);
 #endif
+
 
     EC_KEY_free(pkey);
     pkey = EC_KEY_new_by_curve_name(NID_secp256k1);
@@ -397,7 +432,6 @@ bool CKey::SetCompactSignature(uint256 hash, const std::vector<unsigned char>& v
         ECDSA_SIG_free(sig);
         return true;
     }
-    ECDSA_SIG_free(sig);
     return false;
 }
 
@@ -424,6 +458,9 @@ bool CKey::VerifyCompact(uint256 hash, const std::vector<unsigned char>& vchSig)
 bool CKey::IsValid()
 {
     if (!fSet)
+        return false;
+
+    if (!EC_KEY_check_key(pkey))
         return false;
 
     bool fCompr;

@@ -1,3 +1,5 @@
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
 /*
  * Copyright 2009 Colin Percival, 2011 ArtForz
  * All rights reserved.
@@ -298,3 +300,5 @@ void scrypt_1024_1_1_256(const char *input, char *output)
 	char scratchpad[SCRYPT_SCRATCHPAD_SIZE];
 	scrypt_1024_1_1_256_sp(input, output, scratchpad);
 }
+
+#pragma GCC diagnostic pop

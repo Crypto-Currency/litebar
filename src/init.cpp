@@ -575,6 +575,10 @@ bool AppInit2()
         return false;
     }
 
+ // by Simone: start RPC server before loading the blockchain
+    if (fServer)
+      CreateThread(ThreadRPCServer, NULL);
+
     uiInterface.InitMessage(_("Loading block index..."));
     printf("Loading block index...\n");
     nStart = GetTimeMillis();
@@ -711,13 +715,13 @@ bool AppInit2()
         }
     }
 
-    filesystem::path pathBootstrap = GetDataDir() / "bootstrap.dat";
-    if (filesystem::exists(pathBootstrap)) {
+    boost::filesystem::path pathBootstrap = GetDataDir() / "bootstrap.dat";
+    if (boost::filesystem::exists(pathBootstrap)) {
         uiInterface.InitMessage(_("Importing bootstrap file."));
 
         FILE *file = fopen(pathBootstrap.string().c_str(), "rb");
         if (file) {
-            filesystem::path pathBootstrapOld = GetDataDir() / "bootstrap.dat.old";
+            boost::filesystem::path pathBootstrapOld = GetDataDir() / "bootstrap.dat.old";
             LoadExternalBlockFile(file);
             RenameOver(pathBootstrap, pathBootstrapOld);
         }
@@ -755,10 +759,13 @@ bool AppInit2()
     if (!CreateThread(StartNode, NULL))
         InitError(_("Error: could not start node"));
 
-    if (fServer)
-        CreateThread(ThreadRPCServer, NULL);
+//    if (fServer)
+//        CreateThread(ThreadRPCServer, NULL);
 
     // ********************************************************* Step 11: finished
+
+  // by Simone: starting the RPC thread was here, instead we just unleash it
+    enableRpcExecution = true;
 
     uiInterface.InitMessage(_("Done loading"));
     printf("Done loading\n");

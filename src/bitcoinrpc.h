@@ -31,6 +31,9 @@ extern json_spirit::Value resendtx(const json_spirit::Array& params, bool fHelp)
 void ThreadRPCServer(void* parg);
 int CommandLineRPC(int argc, char *argv[]);
 
+// by Simone: we enable execution after everything started
+extern bool enableRpcExecution;
+
  // Boost Support for 1.70+
 #if BOOST_VERSION >= 107000
     #define GetIOService(s) ((boost::asio::io_context&)(s).get_executor().context())

@@ -3,6 +3,9 @@ src/litebar
 src/litebard
 src/test_bitcoin
 src/build.h
+litebar-qt.pro
+qrc_bitcoin.cpp
+
 .*.swp
 *.*~*
 *.bak
@@ -13,6 +16,8 @@ src/build.h
 .litebar
 #compilation and Qt preprocessor part
 *.qm
+.qmake.stash
+qrc_bitcoin.cpp
 Makefile
 litebar-qt
 #resources cpp
@@ -22,3 +27,4 @@ qrc_*.cpp
 #mac specific
 .DS_Store
 build
+src/qt/locale/*.qm
