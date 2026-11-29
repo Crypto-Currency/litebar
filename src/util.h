@@ -622,21 +622,21 @@ static void* ThreadTrampoline(void* arg)
 
 inline pthread_t CreateThread(void(*pfn)(void*), void* parg, bool fWantHandle=false)
 {
-    pthread_t hthread = 0;
-    ThreadTrampolineData* data = new ThreadTrampolineData{pfn, parg};
-    int ret = pthread_create(&hthread, NULL, ThreadTrampoline, data);
-    if (ret != 0)
-    {
-        delete data;
-        printf("Error: pthread_create() returned %d\n", ret);
-        return (pthread_t)0;
-    }
-    if (!fWantHandle)
-    {
-        pthread_detach(hthread);
-        return (pthread_t)0;
-    }
-    return hthread;
+  pthread_t hthread = 0;
+  ThreadTrampolineData* data = new ThreadTrampolineData{pfn, parg};
+  int ret = pthread_create(&hthread, NULL, ThreadTrampoline, data);
+  if (ret != 0)
+  {
+    delete data;
+    printf("Error: pthread_create() returned %d\n", ret);
+    return (pthread_t)0;
+  }
+  if (!fWantHandle)
+  {
+    pthread_detach(hthread);
+//    return (pthread_t)0;
+  }
+  return hthread;
 }
 
 #define THREAD_PRIORITY_LOWEST          PRIO_MAX
