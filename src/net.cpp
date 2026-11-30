@@ -1138,17 +1138,11 @@ void MapPort()
 #endif
 
 
-
-
-
-
-
-
-
 // default seeds
-static const char *strDNSSeed[][2] = {
-//    {"webcoin.us", "pool.webcoin.us"}, // no longer available
-    {"Other", "litebar.co"},
+static const char *strDNSSeed[][2] =
+{
+  {"litebar.co", "litebar.co"},
+  {"ltb.altcoinwarz.com","ltb.altcoinwarz.com"}
 };
 
 void ThreadDNSAddressSeed(void* parg)
